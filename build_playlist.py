@@ -25,6 +25,8 @@ GROUPS = [  # (group name, iptv-org playlist, Free-TV name pattern)
     ("Movies", "categories/movies.m3u",
      r"movie|cinema|film|kino|cine|hollywood|bollywood|iris|paramount|warner|western"),
 ]
+# Telugu channels that iptv-org files under India but without the Telugu language tag.
+TELUGU_EXTRA = re.compile(r"gemini|\bmaa\b|star maa|zee telugu|zee cinemalu|\betv\b|telugu", re.I)
 CRICKET_NAME = re.compile(r"cricket|willow|ptv sports|a sports|ten sports|t sports|gtv|star sports|"
                           r"sony (ten|sports)|dd sports|ssc|supersport|fox cricket|sky sports cricket", re.I)
 CRICKET_COUNTRY = re.compile(r"\.(in|pk|lk|bd|af|au|nz|za)(@|$)")
@@ -103,6 +105,18 @@ def main(out_path):
             seen_names.add((gname, clean(e["name"]).lower()))
             items.append(e)
         by_group.append(items)
+
+    # Extra Telugu channels from India's full list (e.g. Sun Gemini, tagged only "General").
+    try:
+        for e in parse(fetch(BASE + "countries/in.m3u")):
+            if e["url"] not in seen_urls and TELUGU_EXTRA.search(e["name"]):
+                key = ("Telugu", clean(e["name"]).lower())
+                if key not in seen_names:
+                    seen_urls.add(e["url"])
+                    seen_names.add(key)
+                    by_group[0].append(e)
+    except Exception as ex:
+        print("India list skipped:", ex)
 
     try:
         for e in parse(fetch(FREE_TV)):

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build one M3U for TiviMate: Telugu, Cricket, Cartoons, Anime, Movies.
+"""Build one M3U for Kodi (IPTV Simple): Telugu, Cricket, Cartoons, Anime, Movies.
 
-Sources: iptv-org/iptv (main) and Free-TV/IPTV (hand-checked). Every stream is
-tested; dead ones are dropped, except channels that only play from other
-countries (geo-blocked, Pluto TV, Samsung TV Plus), which are kept and marked
-"(VPN)". Usage: python3 build_playlist.py [output.m3u]
+Sources: iptv-org/iptv (main), Free-TV/IPTV (hand-checked) and Pluto TV (via
+OwnerPlugins/pluto-tv-m3u). Every stream is tested down to a real video segment;
+dead ones are dropped, except channels that only play from other countries
+(geo-blocked, Pluto TV, Samsung TV Plus), which are kept and marked "(VPN)". Usage: python3 build_playlist.py [output.m3u]
 """
 import concurrent.futures as cf
 import os
@@ -27,6 +27,14 @@ GROUPS = [  # (group name, iptv-org playlist, Free-TV name pattern)
     ("Movies", "categories/movies.m3u",
      r"movie|cinema|film|kino|cine|hollywood|bollywood|iris|paramount|warner|western"),
 ]
+# Third source: Pluto TV (official free service) channel lists, auto-updated by OwnerPlugins/pluto-tv-m3u.
+# Their links carry short-lived keys, so each channel is rewritten to the jmp2.uk redirector (as iptv-org
+# does), which fetches a fresh key on every play.
+PLUTO = "https://raw.githubusercontent.com/OwnerPlugins/pluto-tv-m3u/main/pluto-live-{}.m3u"
+PLUTO_REGIONS = ["US", "GB"]
+PLUTO_GROUPS = {"Movies": "Movies", "Westerns": "Movies", "Sci-Fi": "Movies", "Sci-Fi & Fantasy": "Movies",
+                "Kids": "Cartoons", "Anime": "Anime & Animation"}
+
 # Telugu channels that iptv-org files under India but without the Telugu language tag.
 TELUGU_EXTRA = re.compile(r"gemini|\bmaa\b|star maa|zee telugu|zee cinemalu|\betv\b|telugu", re.I)
 CRICKET_NAME = re.compile(r"cricket|willow|ptv sports|a sports|ten sports|t sports|gtv|star sports|"
@@ -148,6 +156,23 @@ def main(out_path):
                     break
     except Exception as ex:
         print("Free-TV skipped:", ex)
+
+    # Pluto TV movie, kids and anime channels.
+    group_index = {g[0]: i for i, g in enumerate(GROUPS)}
+    for region in PLUTO_REGIONS:
+        try:
+            for e in parse(fetch(PLUTO.format(region))):
+                target = PLUTO_GROUPS.get(e["group"])
+                if not target or not re.fullmatch(r"[0-9a-f]{24}", e["id"]):
+                    continue
+                e["url"] = f"https://jmp2.uk/plu-{e['id']}.m3u8"
+                key = (target, clean(e["name"]).lower())
+                if e["url"] not in seen_urls and key not in seen_names:
+                    seen_urls.add(e["url"])
+                    seen_names.add(key)
+                    by_group[group_index[target]].append(e)
+        except Exception as ex:
+            print(f"Pluto {region} skipped:", ex)
 
     lines, total = ['#EXTM3U'], 0
     with cf.ThreadPoolExecutor(48) as pool:

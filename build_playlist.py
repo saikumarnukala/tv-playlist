@@ -10,6 +10,7 @@ import concurrent.futures as cf
 import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 
 BASE = "https://iptv-org.github.io/iptv/"
@@ -80,13 +81,26 @@ def needs_vpn(e):
 
 
 def works(e):
+    """True if the stream really delivers video: follows HLS playlists down to a media segment."""
     headers = {"User-Agent": e["ua"] or UA}
     if e["ref"]:
         headers["Referer"] = e["ref"]
+    url = e["url"]
     try:
-        with urllib.request.urlopen(urllib.request.Request(e["url"], headers=headers), timeout=8) as r:
-            r.read(256)
-            return 200 <= r.status < 400
+        for _ in range(3):  # master playlist -> media playlist -> segment
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=8) as r:
+                if not 200 <= r.status < 400:
+                    return False
+                head = r.read(65536)
+                final = r.geturl()
+            if not head.lstrip().startswith(b"#EXTM3U"):
+                return len(head) > 0  # a media segment or a non-HLS stream
+            lines = [l.strip() for l in head.decode("utf-8", "replace").splitlines()]
+            nxt = next((l for l in lines if l and not l.startswith("#")), None)
+            if nxt is None:
+                return False
+            url = urllib.parse.urljoin(final, nxt)
+        return True
     except Exception:
         return False
 

@@ -10,6 +10,7 @@ import concurrent.futures as cf
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -81,7 +82,8 @@ def needs_vpn(e):
 
 
 def works(e):
-    """True if the stream really delivers video: follows HLS playlists down to a media segment."""
+    """'ok' if the stream really delivers video (follows HLS playlists down to a media segment),
+    'dead' if the server says it is gone (404/410, empty playlist), 'blocked' if unreachable here."""
     headers = {"User-Agent": e["ua"] or UA}
     if e["ref"]:
         headers["Referer"] = e["ref"]
@@ -89,20 +91,20 @@ def works(e):
     try:
         for _ in range(3):  # master playlist -> media playlist -> segment
             with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=8) as r:
-                if not 200 <= r.status < 400:
-                    return False
                 head = r.read(65536)
                 final = r.geturl()
             if not head.lstrip().startswith(b"#EXTM3U"):
-                return len(head) > 0  # a media segment or a non-HLS stream
+                return "ok" if head else "dead"  # a media segment or a non-HLS stream
             lines = [l.strip() for l in head.decode("utf-8", "replace").splitlines()]
             nxt = next((l for l in lines if l and not l.startswith("#")), None)
             if nxt is None:
-                return False
+                return "dead"
             url = urllib.parse.urljoin(final, nxt)
-        return True
+        return "ok"
+    except urllib.error.HTTPError as ex:
+        return "dead" if ex.code in (404, 410) else "blocked"
     except Exception:
-        return False
+        return "blocked"
 
 
 def main(out_path):
@@ -151,8 +153,9 @@ def main(out_path):
     with cf.ThreadPoolExecutor(48) as pool:
         for (gname, _, _), items in zip(GROUPS, by_group):
             ok = list(pool.map(works, items))
-            good = [e for e, w in zip(items, ok) if w or (keep_anyway(e) and not needs_vpn(e))]
-            vpn = [e for e, w in zip(items, ok) if not w and needs_vpn(e)]
+            good = [e for e, w in zip(items, ok)
+                    if w == "ok" or (w == "blocked" and keep_anyway(e) and not needs_vpn(e))]
+            vpn = [e for e, w in zip(items, ok) if w != "ok" and needs_vpn(e)]
             print(f"{gname}: {len(good)} working + {len(vpn)} VPN (of {len(items)})")
             for e in good + vpn:
                 name = clean(e["name"]) + (" (VPN)" if e in vpn else "")
